@@ -1,0 +1,620 @@
+import { useState } from 'react';
+import { 
+  LayoutDashboard, 
+  BookOpen, 
+  Users, 
+  LogOut, 
+  Menu, 
+  X, 
+  TrendingUp,
+  MessageSquare,
+  Target,
+  Info,
+  ClipboardList,
+  ChevronDown,
+  ChevronUp,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
+import {
+  Chart as ChartJS,
+  RadialLinearScale,
+  PointElement,
+  LineElement,
+  Filler,
+  Tooltip,
+  Legend,
+} from 'chart.js';
+import { Radar } from 'react-chartjs-2';
+import StudentDiario from './StudentDiario';
+import StudentCoevaluacion from './StudentCoevaluacion';
+import { sdeiStore, RubricaEvaluacion, CameraFeedback, ChecklistRecord, DiarioEntry, CoevaluacionResult, CRITERIOS_DECRETO } from '../store/sdeiStore';
+import { useSDEIStore } from '../hooks/useSDEIStore';
+
+ChartJS.register(
+  RadialLinearScale,
+  PointElement,
+  LineElement,
+  Filler,
+  Tooltip,
+  Legend
+);
+
+interface StudentDashboardProps {
+  onLogout: () => void;
+  activeStudentId: string | number;
+}
+
+const HERRAMIENTA_LABELS: Record<string, string> = {
+  rubricas:     'Rúbricas Analíticas',
+  cotejo:       'Asistencia y Actitud',
+  camara:       'Modo Cámara',
+  diario:       'Diario de Estudio',
+  coevaluacion: 'Coevaluación',
+};
+
+const OBJETIVOS_POR_DIM: Record<string, string> = {
+  dim1: 'Trabaja la interpretación seccional: practica los pasajes a tempo reducido con el metrónomo y después súmalo al tutti.',
+  dim2: 'Mejora el empaste: grábate durante el ensayo y compara tu afinación con la sección en los unísonos.',
+  dim3: 'Refuerza la lectura a primera vista: practica 10 minutos diarios de repentización con material de un nivel inferior.',
+  dim4: 'Aumenta la constancia de estudio: establece sesiones cortas (30 min) pero diarias en lugar de sesiones largas esporádicas.',
+  dim5: 'Cuida la puesta en escena: repasa el protocolo de concierto y trabaja la concentración durante los ensayos completos.',
+};
+
+const DIMENSION_NAMES: Record<string, string> = {
+  dim1: 'Interpretación y respuesta a la dirección',
+  dim2: 'Autonomía y empaste',
+  dim3: 'Repentización y reflejos musicales',
+  dim4: 'Responsabilidad y estudio autónomo',
+  dim5: 'Disciplina y puesta en escena',
+};
+
+const getDescriptor = (score: number): string => {
+  if (score === 0) return 'Sin evaluar.';
+  if (score < 5)  return 'Insuficiente: No alcanza los objetivos mínimos del Decreto 158/2007.';
+  if (score < 7)  return 'Aprobado: Alcanza los objetivos mínimos con limitaciones.';
+  if (score < 9)  return 'Notable: Interpretación sólida y coherente.';
+  return 'Sobresaliente: Excelente dominio técnico e interpretativo.';
+};
+
+const NIVELES_DEDICACION = ['No ha estudiado', 'Ha estudiado poco', 'Ha estudiado moderadamente', 'Ha estudiado bastante', 'Ha estudiado mucho'];
+
+const TIPO_COLORS: Record<string, string> = {
+  rubrica: 'bg-blue-100 text-blue-700',
+  camara:  'bg-emerald-100 text-emerald-700',
+  cotejo:  'bg-amber-100 text-amber-700',
+  diario:  'bg-purple-100 text-purple-700',
+  coevaluacion: 'bg-pink-100 text-pink-700',
+};
+
+const TIPO_LABELS: Record<string, string> = {
+  rubrica: 'Rúbrica',
+  camara:  'Cámara',
+  cotejo:  'Cotejo',
+  diario:  'Diario',
+  coevaluacion: 'Coevaluación',
+};
+
+// ── Subcomponente EvaluacionesAlumnoList ─────────────────────────────────
+function EvaluacionesAlumnoList({ alumnoId }: { alumnoId: string }) {
+  const [expandedIdx, setExpandedIdx] = useState<number | null>(null);
+  const historial = sdeiStore.getHistorialAlumno(alumnoId);
+  const obras = sdeiStore.getObras();
+
+  if (historial.length === 0) {
+    return <p className="text-sm text-slate-400 italic text-center py-4">Todavía no tienes evaluaciones registradas.</p>;
+  }
+
+  const visibles = historial.slice(0, 10);
+
+  const renderDetalle = (entry: typeof historial[0]) => {
+    if (entry.tipo === 'rubrica') {
+      const rubrica = entry.detalle as RubricaEvaluacion;
+      return (
+        <div className="space-y-3">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-xs text-slate-500 uppercase">
+                <th className="text-left py-1">Dimensión</th>
+                <th className="text-center py-1">Puntuación</th>
+                <th className="text-left py-1">Descriptor</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {Object.entries(DIMENSION_NAMES).map(([key, name]) => {
+                const score = rubrica.scores[key as keyof typeof rubrica.scores];
+                return (
+                  <tr key={key}>
+                    <td className="py-2 font-medium text-slate-700">{name}</td>
+                    <td className="py-2 text-center">
+                      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-bold ${
+                        score >= 7 ? 'bg-emerald-100 text-emerald-700' :
+                        score >= 5 ? 'bg-amber-100 text-amber-700' :
+                        'bg-red-100 text-red-700'
+                      }`}>{score}/10</span>
+                    </td>
+                    <td className="py-2 text-xs text-slate-500 italic">{getDescriptor(score)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {rubrica.comentarioDocente && (
+            <div className="mt-3 p-3 bg-[#4A6FA5]/5 border border-[#4A6FA5]/20 rounded-lg">
+              <p className="text-xs font-semibold text-[#4A6FA5] mb-1">Comentario del docente</p>
+              <p className="text-sm text-slate-700 italic">{rubrica.comentarioDocente}</p>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    if (entry.tipo === 'camara') {
+      const cam = entry.detalle as CameraFeedback;
+      const obra = obras.find(o => o.id === cam.obraId);
+      return (
+        <div className="space-y-2 text-sm">
+          <div className="flex gap-4">
+            <span className="font-medium text-slate-600">Nota:</span>
+            <span className={`font-bold ${cam.grade >= 7 ? 'text-emerald-600' : cam.grade >= 5 ? 'text-amber-600' : 'text-red-600'}`}>{cam.grade}/10</span>
+          </div>
+          {obra && <p className="text-slate-600"><span className="font-medium">Obra:</span> {obra.titulo}{cam.movimiento ? ` — ${cam.movimiento}` : ''}{cam.pasaje ? ` (${cam.pasaje})` : ''}</p>}
+          {cam.feedback && <p className="text-slate-700 italic">"{cam.feedback}"</p>}
+        </div>
+      );
+    }
+
+    if (entry.tipo === 'cotejo') {
+      const check = entry.detalle as ChecklistRecord;
+      const criterios = [
+        { id: 'uniform', label: 'Uniforme Reglamentario', icon: '👔' },
+        { id: 'punctuality', label: 'Puntualidad en citación', icon: '⏰' },
+        { id: 'materials', label: 'Partituras y Lápiz', icon: '📝' },
+        { id: 'behavior', label: 'Comportamiento escénico', icon: '🎭' },
+      ];
+      return (
+        <div className="grid grid-cols-2 gap-2">
+          {criterios.map(c => {
+            const cumple = check.criterios[c.id as keyof typeof check.criterios];
+            return (
+              <div key={c.id} className={`flex items-center gap-2 p-2 rounded-lg text-sm ${cumple ? 'bg-emerald-50 text-emerald-700' : 'bg-red-50 text-red-700'}`}>
+                {cumple ? <CheckCircle2 className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+                <span>{c.icon} {c.label}</span>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    if (entry.tipo === 'diario') {
+      const diario = entry.detalle as DiarioEntry;
+      const obra = obras.find(o => o.id === diario.obraId);
+      const nivel = diario.nivelDedicacion;
+      return (
+        <div className="space-y-2 text-sm">
+          <div className="flex items-center gap-2">
+            <span className="font-medium text-slate-600">Dedicación:</span>
+            <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+              nivel < 2 ? 'bg-red-100 text-red-700' :
+              nivel >= 3 ? 'bg-emerald-100 text-emerald-700' :
+              'bg-amber-100 text-amber-700'
+            }`}>{NIVELES_DEDICACION[nivel]}</span>
+          </div>
+          {obra && <p className="text-slate-600"><span className="font-medium">Obra:</span> {obra.titulo}</p>}
+          {diario.dificultades && <p className="text-slate-700 italic">"{diario.dificultades}"</p>}
+        </div>
+      );
+    }
+
+    if (entry.tipo === 'coevaluacion') {
+      const coev = entry.detalle as CoevaluacionResult;
+      const media = Math.round(((coev.empaste + coev.ritmo + coev.actitud) / 3) * 2 * 10) / 10;
+      return (
+        <div className="space-y-2 text-sm">
+          <div className="flex gap-4">
+            <span className="font-medium text-slate-600">Media (0-10):</span>
+            <span className={`font-bold ${media >= 7 ? 'text-emerald-600' : media >= 5 ? 'text-amber-600' : 'text-red-600'}`}>{media}</span>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            {[['Empaste', coev.empaste], ['Ritmo', coev.ritmo], ['Actitud', coev.actitud]].map(([label, val]) => (
+              <div key={String(label)} className="p-2 bg-pink-50 rounded-lg text-center">
+                <p className="text-[10px] text-slate-500 font-medium">{label}</p>
+                <p className="text-sm font-bold text-pink-700">{val}/5</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  return (
+    <div className="space-y-2">
+      {visibles.map((entry, idx) => (
+        <div key={idx} className="border border-slate-100 rounded-lg overflow-hidden">
+          <button
+            onClick={() => setExpandedIdx(expandedIdx === idx ? null : idx)}
+            className="w-full flex items-center gap-3 p-3 hover:bg-slate-50 transition-colors text-left"
+          >
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${TIPO_COLORS[entry.tipo] ?? 'bg-slate-100 text-slate-500'}`}>
+              {TIPO_LABELS[entry.tipo] ?? entry.tipo}
+            </span>
+            <div className="flex-1 min-w-0">
+              <span className="text-sm text-slate-700 truncate block">{entry.etiqueta}</span>
+              {entry.criterioId && (
+                <span className="text-[10px] text-slate-400">
+                  {CRITERIOS_DECRETO.find(c => c.id === entry.criterioId)?.codigo}:&nbsp;
+                  {CRITERIOS_DECRETO.find(c => c.id === entry.criterioId)?.nombre}
+                </span>
+              )}
+            </div>
+            <span className="text-xs text-slate-400 shrink-0">{new Date(entry.fecha).toLocaleDateString('es-ES')}</span>
+            {entry.conPonderacion ? (
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 shrink-0">Nota</span>
+            ) : (
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-slate-100 text-slate-400 shrink-0">Seguimiento</span>
+            )}
+            <span className={`text-xs font-bold px-2 py-0.5 rounded-full shrink-0 ${
+              entry.notaGlobal >= 7 ? 'bg-emerald-100 text-emerald-700' :
+              entry.notaGlobal >= 5 ? 'bg-amber-100 text-amber-700' :
+              'bg-red-100 text-red-700'
+            }`}>{entry.notaGlobal.toFixed(1)}</span>
+            {expandedIdx === idx ? <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" /> : <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />}
+          </button>
+          {expandedIdx === idx && (
+            <div className="p-4 bg-slate-50/50 border-t border-slate-100">
+              {renderDetalle(entry)}
+            </div>
+          )}
+        </div>
+      ))}
+      {historial.length > 10 && (
+        <p className="text-xs text-slate-400 text-center py-2">Mostrando las 10 más recientes de {historial.length} evaluaciones.</p>
+      )}
+    </div>
+  );
+}
+
+export default function StudentDashboard({ onLogout, activeStudentId }: StudentDashboardProps) {
+  const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [activeModule, setActiveModule] = useState('overview');
+  const store = useSDEIStore();
+
+  const navigation = [
+    { id: 'overview', name: 'Mi Progreso', icon: LayoutDashboard },
+    { id: 'diario', name: 'Diario de Estudio', icon: BookOpen },
+    { id: 'coevaluacion', name: 'Coevaluación (Sección)', icon: Users },
+  ];
+
+  const renderModuleContent = () => {
+    if (activeModule === 'overview') {
+      const id = String(activeStudentId);
+      const alumno = sdeiStore.getStudent(id);
+      const califs = sdeiStore.getCalificaciones(id);
+      const lastScores = sdeiStore.getLastRubricaScores(id);
+      const recentFeedbacks = sdeiStore.getCameraFeedbacks(id);
+
+      // Próximo Objetivo dinámico
+      const dimMinima = lastScores
+        ? (Object.entries(lastScores) as [string, number][])
+            .reduce((min, [k, v]) => v < min[1] ? [k, v] as [string, number] : min, ['dim3', 11] as [string, number])[0]
+        : 'dim3';
+      const proximoObjetivo = OBJETIVOS_POR_DIM[dimMinima];
+
+      const radarData = lastScores
+        ? [lastScores.dim1, lastScores.dim2, lastScores.dim3, lastScores.dim4, lastScores.dim5]
+        : [0, 0, 0, 0, 0];
+
+      const chartData = {
+        labels: [
+          ['Interpretación', '(Ajuste)'],
+          ['Empaste y', 'Autonomía'],
+          'Repentización',
+          ['Estudio', 'Autónomo'],
+          ['Disciplina en', 'Concierto'],
+        ],
+        datasets: [
+          {
+            label: 'Mi Evaluación (Última)',
+            data: radarData,
+            backgroundColor: 'rgba(107, 191, 140, 0.2)',
+            borderColor: 'rgba(107, 191, 140, 1)',
+            pointBackgroundColor: 'rgba(107, 191, 140, 1)',
+            pointBorderColor: '#fff',
+            pointHoverBackgroundColor: '#fff',
+            pointHoverBorderColor: 'rgba(107, 191, 140, 1)',
+            borderWidth: 2,
+          },
+          {
+            label: 'Media de la Banda',
+            data: [7, 7.5, 6.5, 8, 9.5],
+            backgroundColor: 'rgba(74, 111, 165, 0.1)',
+            borderColor: 'rgba(74, 111, 165, 0.5)',
+            pointBackgroundColor: 'rgba(74, 111, 165, 0.5)',
+            pointBorderColor: '#fff',
+            pointHoverBackgroundColor: '#fff',
+            pointHoverBorderColor: 'rgba(74, 111, 165, 1)',
+            borderWidth: 2,
+            borderDash: [5, 5],
+          },
+        ],
+      };
+
+      const chartOptions = {
+        responsive: true,
+        maintainAspectRatio: false,
+        layout: { padding: 10 },
+        scales: {
+          r: {
+            angleLines: { color: 'rgba(0, 0, 0, 0.1)' },
+            grid: { color: 'rgba(0, 0, 0, 0.1)' },
+            pointLabels: {
+              font: { size: 12, family: 'sans-serif', weight: 600 },
+              color: '#4A6FA5',
+            },
+            ticks: {
+              min: 0,
+              max: 10,
+              stepSize: 2,
+              backdropColor: 'transparent',
+            },
+          },
+        },
+        plugins: {
+          legend: {
+            position: 'top' as const,
+            labels: { font: { family: 'sans-serif' }, color: '#475569' }
+          },
+        },
+      };
+
+      return (
+        <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+          
+          {store.coevaluacionPendienteAlumnoId !== null && store.coevaluacionPendienteAlumnoId !== id && (
+            <div className="bg-purple-50 border border-purple-200 rounded-xl p-4 flex items-center gap-4">
+              <Info className="w-6 h-6 text-purple-600 shrink-0" />
+              <div className="flex-1">
+                <p className="text-sm font-semibold text-purple-900">
+                  El director ha iniciado una coevaluación para tu compañero/a {sdeiStore.getStudent(store.coevaluacionPendienteAlumnoId)?.name}
+                </p>
+                <p className="text-xs text-purple-700">Participa evaluando su desempeño en la sección</p>
+              </div>
+              <button
+                onClick={() => setActiveModule('coevaluacion')}
+                className="px-4 py-2 bg-purple-600 text-white text-sm font-semibold rounded-lg hover:bg-purple-700 transition-colors"
+              >
+                Evaluar compañero
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-bold text-slate-800">Hola, {alumno?.name ?? 'Alumno'}</h2>
+              <p className="text-slate-500">{alumno?.instrument} - Sección: {alumno?.section}</p>
+            </div>
+            <div className="flex gap-2 text-center text-xs overflow-x-auto pb-2 lg:pb-0">
+              {califs.criteriosActivos.map(criterioConf => {
+                const def = CRITERIOS_DECRETO.find(c => c.id === criterioConf.criterioId);
+                const nota = califs.notasPorCriterio[criterioConf.criterioId];
+                return (
+                  <div key={criterioConf.criterioId}
+                    className="px-3 py-2 min-w-[90px] bg-white rounded-lg border border-slate-200 shadow-sm flex flex-col justify-center"
+                  >
+                    <p className="text-[9px] text-slate-400 uppercase font-bold tracking-wide mb-1">
+                      {def?.codigo} · {criterioConf.porcentajeGlobal}%
+                    </p>
+                    <p className="text-lg font-bold text-slate-700 leading-none">
+                      {nota !== null && nota !== undefined ? nota.toFixed(1) : '—'}
+                    </p>
+                    <p className="text-[9px] text-slate-500 mt-0.5 truncate max-w-[80px]">{def?.nombre}</p>
+                  </div>
+                );
+              })}
+              <div className="px-5 py-2 bg-[#2E3C54] text-white rounded-lg shadow-sm flex flex-col justify-center border border-[#1A2535]">
+                <p className="text-slate-400 uppercase font-bold text-[10px] tracking-wider mb-1">Nota Global Curso</p>
+                <div className="flex items-center gap-2 justify-center">
+                  <span className="text-2xl font-bold text-[#6BBF8C] leading-none mb-0.5">
+                    {califs.globalTotal > 0 ? califs.globalTotal.toFixed(1) : '–'}
+                  </span>
+                  <TrendingUp className="w-4 h-4 text-emerald-400" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 overflow-hidden flex flex-col">
+              <h3 className="font-bold text-slate-800 mb-2 text-center">Perfil Competencial (Decreto 158/2007)</h3>
+              <div className="relative flex-1 min-h-[400px] w-full flex justify-center items-center">
+                <Radar data={chartData} options={chartOptions} />
+              </div>
+            </div>
+
+            <div className="space-y-6">
+              <div className="bg-[#4A6FA5] text-white rounded-2xl p-6 shadow-sm">
+                <h3 className="font-semibold mb-2 flex items-center gap-2">
+                   <Target className="w-5 h-5 text-white/80" /> Próximo Objetivo
+                </h3>
+                <p className="text-sm text-white/90 leading-relaxed">
+                  {proximoObjetivo}
+                </p>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+                <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
+                  <MessageSquare className="w-5 h-5 text-[#6BBF8C]" /> Feedback Reciente
+                </h3>
+                <div className="space-y-4">
+                  {recentFeedbacks.length > 0 ? (
+                    recentFeedbacks.map((fb, i) => (
+                      <div key={i} className="p-3 bg-slate-50 rounded-lg border border-slate-100">
+                        <div className="flex justify-between items-center mb-1">
+                          <p className="text-xs text-slate-400">{new Date(fb.fecha).toLocaleDateString('es-ES')} - Director/a</p>
+                          <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+                            fb.grade >= 7 ? 'bg-emerald-100 text-emerald-700' :
+                            fb.grade >= 5 ? 'bg-amber-100 text-amber-700' :
+                            'bg-red-100 text-red-700'
+                          }`}>{fb.grade}/10</span>
+                        </div>
+                        <p className="text-sm text-slate-700 italic">"{fb.feedback}"</p>
+                      </div>
+                    ))
+                  ) : (
+                    <p className="text-sm text-slate-400 italic text-center py-4">Todavía no has sido evaluado en Modo Cámara</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Sección Mis Evaluaciones */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
+            <h3 className="font-bold text-slate-800 mb-4 flex items-center gap-2">
+              <ClipboardList className="w-5 h-5 text-[#4A6FA5]" />
+              Mis Evaluaciones
+            </h3>
+            <EvaluacionesAlumnoList alumnoId={id} />
+          </div>
+        </div>
+      );
+    }
+
+    if (activeModule === 'diario') {
+      return <StudentDiario alumnoId={String(activeStudentId)} />;
+    }
+
+    if (activeModule === 'coevaluacion') {
+      return store.coevaluacionPendienteAlumnoId !== null && store.coevaluacionPendienteAlumnoId !== String(activeStudentId) ? (
+         <StudentCoevaluacion alumnoId={store.coevaluacionPendienteAlumnoId} />
+      ) : (
+         <div className="flex flex-col items-center justify-center min-h-[50vh] text-center animate-in fade-in duration-500">
+          <p className="text-slate-500 mb-6">No hay ninguna coevaluación activa para evaluar a un compañero en este momento.</p>
+          <button 
+            onClick={() => setActiveModule('overview')}
+            className="text-sm px-4 py-2 bg-slate-100 text-slate-600 rounded-lg font-medium hover:bg-slate-200"
+          >
+            Volver a Mi Progreso
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[50vh] text-center animate-in fade-in duration-500">
+        <h2 className="text-2xl font-bold text-slate-800 mb-2">Módulo: {navigation.find(n => n.id === activeModule)?.name}</h2>
+        <p className="text-slate-500 mb-6">(Se construirá en el siguiente paso del prototipo)</p>
+        <button 
+          onClick={() => setActiveModule('overview')}
+          className="text-sm px-4 py-2 bg-slate-100 text-slate-600 rounded-lg font-medium hover:bg-slate-200 transition-colors"
+        >
+          Volver a Mi Progreso
+        </button>
+      </div>
+    );
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F5F5F5] flex">
+      {/* Sidebar Mobile Toggle Overlay */}
+      {isSidebarOpen && (
+        <div 
+          className="fixed inset-0 bg-slate-900/50 z-40 lg:hidden"
+          onClick={() => setIsSidebarOpen(false)}
+        />
+      )}
+
+      {/* Sidebar */}
+      <aside className={`
+        fixed lg:static inset-y-0 left-0 z-50 w-64 bg-white border-r border-slate-200 transform transition-transform duration-300 ease-in-out flex flex-col
+        ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
+      `}>
+        <div className="h-16 flex items-center justify-between px-6 border-b border-slate-100">
+          <div className="flex items-center gap-2 text-[#6BBF8C]">
+            <svg viewBox="0 0 100 60" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" className="h-8 w-8">
+               <line x1="10" y1="10" x2="90" y2="10" /><line x1="10" y1="20" x2="90" y2="20" />
+               <line x1="10" y1="30" x2="90" y2="30" /><line x1="10" y1="40" x2="90" y2="40" />
+               <line x1="10" y1="50" x2="90" y2="50" />
+               <path d="M 40 35 L 50 45 L 75 15" stroke="#4A6FA5" strokeWidth="5" strokeLinejoin="round" />
+            </svg>
+            <span className="font-bold text-xl tracking-tight text-slate-800">SDEI</span>
+          </div>
+          <button onClick={() => setIsSidebarOpen(false)} className="lg:hidden text-slate-400 hover:text-slate-600">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-4 flex-1 overflow-y-auto">
+          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2 px-2">Panel del Alumno</div>
+          <nav className="space-y-1">
+            {navigation.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeModule === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => {
+                    setActiveModule(item.id);
+                    setIsSidebarOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg transition-colors text-sm font-medium ${
+                    isActive 
+                      ? 'bg-[#6BBF8C]/10 text-[#6BBF8C]' 
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`w-5 h-5 ${isActive ? 'text-[#6BBF8C]' : 'text-slate-400'}`} />
+                  {item.name}
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <div className="p-4 border-t border-slate-100">
+          <div className="flex items-center gap-3 px-3 py-2 mb-3">
+            <div className="w-8 h-8 rounded-full bg-[#6BBF8C]/10 text-[#6BBF8C] flex items-center justify-center font-bold text-sm">
+              {sdeiStore.getStudent(String(activeStudentId))?.name.split(' ').map(n => n[0]).join('').slice(0, 2) ?? 'AL'}
+            </div>
+            <div className="overflow-hidden">
+              <p className="text-sm font-semibold text-slate-800 truncate">{sdeiStore.getStudent(String(activeStudentId))?.name ?? 'Alumno'}</p>
+              <p className="text-xs text-slate-500 truncate">{sdeiStore.getStudent(String(activeStudentId))?.instrument ?? 'Instrumento'}</p>
+            </div>
+          </div>
+          <button 
+            onClick={onLogout}
+            className="w-full flex items-center gap-3 px-3 py-2 text-red-600 rounded-lg hover:bg-red-50 transition-colors text-sm font-medium"
+          >
+            <LogOut className="w-5 h-5" />
+            Cerrar Sesión
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 flex flex-col max-h-screen overflow-hidden">
+        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-4 lg:px-8">
+          <button 
+            onClick={() => setIsSidebarOpen(true)}
+            className="lg:hidden p-2 text-slate-500 hover:bg-slate-100 rounded-lg"
+          >
+            <Menu className="w-6 h-6" />
+          </button>
+          <div className="ml-auto text-sm font-medium text-slate-500 lg:hidden font-semibold">
+             Perfil Alumno
+          </div>
+        </header>
+
+        <div className="flex-1 overflow-y-auto p-4 lg:p-8">
+          <div className="max-w-6xl mx-auto pb-12">
+             {renderModuleContent()}
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
